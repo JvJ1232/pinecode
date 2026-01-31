@@ -1,0 +1,111 @@
+//@version=5
+indicator("Q/Quark - Microstructure Dashboard", overlay=false, precision=2)
+
+// ==========================================
+// 1. 参数设置 (对应 Quark/Physics 层)
+// ==========================================
+group_asset = "Asset Physics"
+asset_type = input.string("BTC", "Asset Class", options=["BTC", "ETH", "SOL", "Custom"], group=group_asset)
+custom_gamma = input.float(3.5, "Custom Gamma", group=group_asset)
+order_size_usd = input.float(100000, "Target Order Size ($)", group=group_asset, tooltip="你想测试的单笔下单金额")
+
+// 实证 Gamma 矩阵 (我们之前验证的数据)
+var float base_gamma = na
+if asset_type == "BTC"
+    base_gamma := 1.84
+else if asset_type == "ETH"
+    base_gamma := 2.28
+else if asset_type == "SOL"
+    base_gamma := 3.16
+else
+    base_gamma := custom_gamma
+
+// ==========================================
+// 2. 核心数据计算 (对应 1m 数据流)
+// ==========================================
+// 波动率 (1m sigma)
+len_vol = input.int(20, "Volatility Window", group="Calculations")
+log_return = math.log(close / close[1])
+sigma = ta.stdev(log_return, len_vol)
+
+// 平均成交量 (用于归一化)
+len_vol_avg = input.int(50, "Volume Window", group="Calculations")
+avg_volume_usd = ta.sma(volume * close, len_vol_avg)
+current_volume_usd = volume * close
+
+// ==========================================
+// 3. 自适应 Gamma 引擎 (Quark/Core)
+// ==========================================
+// 因子 A: 波动率惩罚
+avg_sigma = ta.sma(sigma, 100)
+k_sigma = sigma / avg_sigma
+vol_penalty = k_sigma > 1.5 ? 1.5 : 1.0
+
+// 因子 B: 流动性枯竭 (量缩价跌/量缩价涨剧烈)
+// TV没有Spread数据，用 "成交量/波动率" 比率的倒数来模拟流动性稀缺
+// 如果波动很大但量很小，说明流动性差 (Illiquid)
+liq_ratio = current_volume_usd / (math.abs(close - open) * close)
+avg_liq_ratio = ta.sma(liq_ratio, 100)
+k_liq = avg_liq_ratio / liq_ratio // 比率越低，流动性越差
+liq_penalty = k_liq > 2.0 ? 1.5 : 1.0
+
+// 动态 Gamma
+adaptive_gamma = base_gamma * vol_penalty * liq_penalty
+
+// ==========================================
+// 4. 冲击成本计算 (Square Root Law)
+// ==========================================
+// Impact (bps) = Gamma * Sigma * sqrt(Q / V)
+// 注意: V 使用平滑后的均值，避免单根K线噪音
+impact_cost_bps = adaptive_gamma * sigma * math.sqrt(order_size_usd / avg_volume_usd) * 10000
+
+// ==========================================
+// 5. 红绿灯状态机 (Quark/Execution)
+// ==========================================
+// 阈值定义
+threshold_yellow = base_gamma * 1.5
+threshold_red = base_gamma * 2.5
+
+var string state = "GREEN"
+var color state_color = color.new(color.green, 50)
+
+if adaptive_gamma > threshold_red
+    state := "RED"
+    state_color := color.new(color.red, 30)
+else if adaptive_gamma > threshold_yellow
+    state := "YELLOW"
+    state_color := color.new(color.orange, 30)
+else
+    state := "GREEN"
+    state_color := color.new(color.green, 50)
+
+// ==========================================
+// 6. 可视化输出
+// ==========================================
+
+// Plot 1: 预估冲击成本 (BPS)
+plot(impact_cost_bps, "Est. Slippage (bps)", color=state_color, style=plot.style_columns, linewidth=2)
+
+// Plot 2: 动态 Gamma 曲线
+plot(adaptive_gamma, "Adaptive Gamma", color=color.white, linewidth=1)
+
+// Plot 3: 基准 Gamma (修复部分：使用 plot 替代 hline)
+plot(base_gamma, "Base Gamma", color=color.new(color.gray, 50), style=plot.style_line, linewidth=1)
+
+// 背景色预警 (当变成红灯时)
+bgcolor(state == "RED" ? color.new(color.red, 90) : na, title="Red Light Zone")
+
+// Dashboard Table
+var table panel = table.new(position.top_right, 2, 4, border_width=1)
+if barstate.islast
+    table.cell(panel, 0, 0, "Quark Status", bgcolor=color.gray, text_color=color.white)
+    table.cell(panel, 1, 0, state, bgcolor=state == "GREEN" ? color.green : state == "YELLOW" ? color.orange : color.red, text_color=color.white)
+    
+    table.cell(panel, 0, 1, "Base Gamma", bgcolor=color.black, text_color=color.white)
+    table.cell(panel, 1, 1, str.tostring(base_gamma, "#.##"), bgcolor=color.black, text_color=color.white)
+    
+    table.cell(panel, 0, 2, "Real-time Gamma", bgcolor=color.black, text_color=color.white)
+    table.cell(panel, 1, 2, str.tostring(adaptive_gamma, "#.##"), bgcolor=color.black, text_color=state == "RED" ? color.red : color.white)
+    
+    table.cell(panel, 0, 3, "Est. Cost (100k)", bgcolor=color.black, text_color=color.white)
+    table.cell(panel, 1, 3, str.tostring(impact_cost_bps, "#.##") + " bps", bgcolor=color.black, text_color=color.white)

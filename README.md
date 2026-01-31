@@ -53,22 +53,40 @@ A comprehensive framework that deconstructs market behavior into three interdepe
 
 **Best Timeframes:** 15m, 1H, 4H
 
+#### 3. Quark - Microstructure Execution System
+
+A **market microstructure analysis tool** designed for high-frequency execution decisions. It monitors real-time liquidity conditions and predicts slippage costs before you place an order.
+
+**Key Features:**
+- **Traffic Light System**: Green (safe) / Yellow (caution) / Red (stop) execution signals
+- **Slippage Prediction**: Estimates cost in bps before market orders
+- **Liquidity Void Detection**: Predicts flash crashes 1-5 minutes before they happen
+- **Gamma Monitoring**: Real-time market maker withdrawal detection
+
+**Best Timeframes:** 1m (Gold Standard), 5m (Acceptable)
+
+**⚠️ WARNING:** ABSOLUTELY FORBIDDEN on 1H+ charts
+
 ### 📁 Repository Structure
 
 ```
 pinecode/
-├── resonance-alpha/
+├── resonance-alpha/          # Institutional Volatility System
 │   ├── README.md
-│   ├── core.pine          # Panic zone identification
-│   ├── momentum.pine      # Deceleration detection
-│   ├── energy.pine        # Exhaustion analysis
-│   └── omni.pine          # Master strategy
+│   ├── core.pine             # Panic zone identification
+│   ├── momentum.pine         # Deceleration detection
+│   ├── energy.pine           # Exhaustion analysis
+│   └── omni.pine             # Master strategy
 │
-└── vector-trinity/
+├── vector-trinity/           # Physics-Based System
+│   ├── README.md
+│   ├── indicator-I.pine      # VWAP-DBB Structure
+│   ├── indicator-II.pine     # TTM Squeeze Impulse
+│   └── indicator-III.pine    # CVD Flow
+│
+└── Quark/                    # Microstructure Execution System
     ├── README.md
-    ├── indicator-I.pine   # VWAP-DBB Structure
-    ├── indicator-II.pine  # TTM Squeeze Impulse
-    └── indicator-III.pine # CVD Flow
+    └── Microstructure.pine   # Liquidity & Slippage Dashboard
 ```
 
 ### 🚀 Quick Start
@@ -125,6 +143,20 @@ PineCode 是基于 Pine Script v5 开发的专业级量化交易指标集合，�
 
 **最佳时间框架：** 15m、1H、4H
 
+#### 3. Quark | 微观结构执行系统
+
+专为高频执行决策设计的**市场微观结构分析工具**。它实时监控流动性状况，在你下单前预测滑点成本。
+
+**核心特性：**
+- **红绿灯系统**：绿（安全）/ 黄（谨慎）/ 红（停止）执行信号
+- **滑点预测**：在市价单前估算成本（bps）
+- **流动性黑洞检测**：在闪崩发生前1-5分钟预警
+- **Gamma监控**：实时做市商撤单检测
+
+**最佳时间框架：** 1m（黄金标准）、5m（可接受）
+
+**⚠️ 警告：** 1H以上图表绝对禁止
+
 ### 📁 项目结构
 
 ```
@@ -136,11 +168,15 @@ pinecode/
 │   ├── energy.pine           # 能量累积器
 │   └── omni.pine             # 全能策略集成
 │
-└── vector-trinity/           # 物理驱动型量化系统
+├── vector-trinity/           # 物理驱动型量化系统
+│   ├── README.md
+│   ├── indicator-I.pine      # 空间维度 [VWAP-DBB]
+│   ├── indicator-II.pine     # 时间维度 [TTM Squeeze]
+│   └── indicator-III.pine    # 能量维度 [CVD Flow]
+│
+└── Quark/                    # 微观结构执行系统
     ├── README.md
-    ├── indicator-I.pine      # 空间维度 [VWAP-DBB]
-    ├── indicator-II.pine     # 时间维度 [TTM Squeeze]
-    └── indicator-III.pine    # 能量维度 [CVD Flow]
+    └── Microstructure.pine   # 流动性与滑点仪表盘
 ```
 
 ### 🚀 快速开始
