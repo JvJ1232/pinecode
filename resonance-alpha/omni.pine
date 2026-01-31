@@ -1,0 +1,145 @@
+//@version=5
+indicator(title='Resonance Alpha: Omni-Market & Dual-Direction (Fixed)', shorttitle='RA_Omni', overlay=true)
+
+// ==========================================
+// 1. 全市场通用数据适配器 (Universal Adapter)
+// ==========================================
+groupData = "Data Source Settings"
+custom_vix_sym = input.symbol("", title="Custom VIX Symbol (手动指定恐慌代码)", group=groupData, tooltip="留空则自动识别。A股会自动使用历史波动率(HV)。")
+
+// --- 核心修正点：必须在全局范围请求所有数据 ---
+// 1. 请求自定义代码 (如果有)
+// 使用 ignore_invalid_symbol=true 防止报错
+data_custom = request.security(custom_vix_sym != "" ? custom_vix_sym : syminfo.tickerid, timeframe.period, close, ignore_invalid_symbol=true)
+
+// 2. 请求 BTC 恐慌指数 (DVOL)
+data_dvol = request.security("DERIBIT:DVOL", timeframe.period, close, ignore_invalid_symbol=true)
+
+// 3. 请求 美股 恐慌指数 (VIX / VXN)
+data_vix = request.security("CBOE:VIX", timeframe.period, close, ignore_invalid_symbol=true)
+data_vxn = request.security("CBOE:VXN", timeframe.period, close, ignore_invalid_symbol=true)
+
+// 4. 请求 黄金 恐慌指数 (GVZ)
+data_gvz = request.security("CBOE:GVZ", timeframe.period, close, ignore_invalid_symbol=true)
+
+// --- 数据源选择逻辑 (Selection Logic) ---
+var string vol_source_name = ""
+float dvol_raw = na
+
+// 计算历史波动率 (HV) 作为万能备选 (A股/期货专用)
+// 逻辑：20日对数收益率标准差年化
+log_return = math.log(close / close[1])
+hv_data = ta.stdev(log_return, 20) * 100 * math.sqrt(365)
+
+// 判定优先级
+if custom_vix_sym != ""
+    dvol_raw := data_custom
+    vol_source_name := "CUSTOM"
+else if syminfo.basecurrency == "BTC"
+    dvol_raw := data_dvol
+    vol_source_name := "DVOL"
+else if syminfo.currency == "USD" and (syminfo.type == "stock" or syminfo.type == "index" or syminfo.type == "fund")
+    // 如果是纳指系列(QQQ, NDX)用 VXN，否则用 VIX
+    bool is_tech = (syminfo.root == "NDX" or syminfo.root == "QQQ" or syminfo.root == "TQQQ" or syminfo.root == "SQQQ")
+    dvol_raw := is_tech ? data_vxn : data_vix
+    vol_source_name := is_tech ? "VXN (Tech)" : "VIX (US)"
+else if syminfo.root == "GC" or syminfo.basecurrency == "XAU"
+    dvol_raw := data_gvz
+    vol_source_name := "GVZ (Gold)"
+else
+    // 降级模式：如果上面都没匹配，或者请求的数据是 na (比如没买数据包)，则使用 HV
+    dvol_raw := na
+    vol_source_name := "HV (History Vol)"
+
+// 最终数据清洗：如果 API 请求失败 (na)，强制使用 HV
+dvol = na(dvol_raw) ? hv_data : dvol_raw
+// 如果 HV 也是 na (极端情况)，给个默认值防止报错
+dvol := na(dvol) ? 50.0 : dvol
+
+// 基础变量定义
+dvol_sma = ta.sma(dvol, 20)
+dvol_delta = dvol - nz(dvol[1])
+
+// ==========================================
+// 2. 抄底逻辑 (Buy Side)
+// ==========================================
+// 2.1 核心恐慌矩阵 (Core Panic)
+wvf = ((ta.highest(close, 22) - low) / ta.highest(close, 22) * 100)
+wvf_sma = ta.sma(wvf, 20)
+wvf_stdev = ta.stdev(wvf, 20)
+res_core_normal = wvf >= (wvf_sma + 2.0 * wvf_stdev)
+res_core_extreme = wvf >= (wvf_sma + 2.5 * wvf_stdev)
+
+// 2.2 动能与能量 (Momentum & Energy)
+deceleration = dvol_delta < ta.highest(dvol_delta, 3) // 减速
+momentum_dead = ta.lowest(dvol_delta, 3) <= 0.1       // 停滞
+
+var float dvol_cvd = 0.0
+dvol_cvd := dvol_cvd + nz(dvol_delta)
+cvd_sma = ta.sma(dvol_cvd, 20)
+energy_gap = dvol_cvd - cvd_sma
+energy_exhausted = energy_gap < 0
+
+// 2.3 抄底信号判定
+// A. 左侧紫色预警 (Early): 极度恐慌 + 波动率高位 + 恐慌减速
+early_signal = res_core_extreme and (dvol > dvol_sma) and deceleration
+// B. 右侧金色确认 (Confirmed): 共振 + 动能死寂 + 能量释放完毕
+confirmed_signal = res_core_normal and momentum_dead and energy_exhausted
+
+// ==========================================
+// 3. 逃顶逻辑 (Sell Side - Top Hunter)
+// ==========================================
+// 逻辑：反向 WVF (当前High相对于过去Low的偏离度)
+wvf_high = ((high - ta.lowest(close, 22)) / ta.lowest(close, 22)) * 100
+wvf_high_sma = ta.sma(wvf_high, 20)
+wvf_high_stdev = ta.stdev(wvf_high, 20)
+
+// 触发条件：贪婪值突破 2.0 倍标准差
+ra_sell_signal = wvf_high > (wvf_high_sma + 2.0 * wvf_high_stdev)
+
+// ==========================================
+// 4. 视觉显示 (Visuals)
+// ==========================================
+
+// 4.1 K 线染色 (优先级：卖出红 > 确认金 > 预警紫)
+barcolor(ra_sell_signal ? color.red : confirmed_signal ? #D4AF37 : early_signal ? color.purple : na, title="Signal Bar Color")
+
+// 4.2 标签绘制
+// 卖出信号
+plotshape(ra_sell_signal, title='RA TOP SELL', location=location.abovebar, color=color.red, style=shape.labeldown, size=size.normal, text='SELL', textcolor=color.white)
+// 左侧预警 (如果同时出现确认信号，则不显示预警，保持盘面干净)
+plotshape(early_signal and not confirmed_signal, title='Early Warning', location=location.belowbar, color=color.purple, style=shape.triangleup, size=size.small, text='EARLY', textcolor=color.white)
+// 右侧确认
+plotshape(confirmed_signal, title='RA BUY Confirmed', location=location.belowbar, color=#D4AF37, style=shape.labelup, size=size.normal, text='RA BUY', textcolor=color.black)
+
+// 4.3 全能仪表盘 (Dashboard)
+var table ra_dash = table.new(position.top_right, 2, 4, border_width = 1)
+if barstate.islast
+    // 行 1: 数据源状态
+    table.cell(ra_dash, 0, 0, "Vol Source", bgcolor = color.gray, text_color = color.white)
+    table.cell(ra_dash, 1, 0, vol_source_name, bgcolor = color.blue, text_color = color.white)
+    
+    // 行 2: 能量差值 (抄底用)
+    table.cell(ra_dash, 0, 1, "Energy Gap", bgcolor = color.gray, text_color = color.white)
+    table.cell(ra_dash, 1, 1, str.tostring(energy_gap, "#.##"), bgcolor = energy_gap < 0 ? color.green : color.red, text_color = color.black)
+    
+    // 行 3: 贪婪指数 (逃顶用)
+    // 显示当前贪婪值是否接近阈值
+    bool is_greedy = wvf_high > wvf_high_sma + wvf_high_stdev // 接近 1倍标准差即警告
+    table.cell(ra_dash, 0, 2, "Greed Level", bgcolor = color.gray, text_color = color.white)
+    table.cell(ra_dash, 1, 2, ra_sell_signal ? "EXTREME" : is_greedy ? "HIGH" : "NORMAL", bgcolor = ra_sell_signal ? color.red : is_greedy ? color.orange : color.green, text_color = color.white)
+
+    // 行 4: 综合信号状态
+    string status_txt = ra_sell_signal ? "TOP SELL" : confirmed_signal ? "BUY NOW" : early_signal ? "EARLY" : "SCANNING"
+    color status_col = ra_sell_signal ? color.red : confirmed_signal ? #D4AF37 : early_signal ? color.purple : color.black
+    color txt_col = (confirmed_signal or early_signal or ra_sell_signal) ? ((status_col == #D4AF37) ? color.black : color.white) : color.white
+    
+    table.cell(ra_dash, 0, 3, "RA Status", bgcolor = color.gray, text_color = color.white)
+    table.cell(ra_dash, 1, 3, status_txt, bgcolor = status_col, text_color = txt_col)
+
+// ==========================================
+// 5. 警报系统 (Alerts)
+// ==========================================
+alertcondition(early_signal, title="RA Early Warning", message="RA 左侧预警: 极度恐慌，建议头仓尝试。")
+alertcondition(confirmed_signal, title="RA Confirmed BUY", message="RA 底部确认: 动能枯竭，能量释放完毕，建议买入。")
+alertcondition(ra_sell_signal, title="RA TOP SELL", message="RA 顶部逃顶: 贪婪极值，建议减仓。")

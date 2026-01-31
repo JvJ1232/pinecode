@@ -1,0 +1,93 @@
+//@version=5
+// TITLE: Resonance Alpha: Core Panic Matrix (Universal)
+// OBJECTIVE: Tracks institutional/retail resonance across ALL markets (Crypto, Stocks, Forex).
+// ADAPTER: Auto-switches between DVOL, VIX, GVZ, and HV.
+
+indicator(title='Resonance Alpha: Core Panic Matrix (Universal)', shorttitle='RA_Core Universal', overlay=false, precision=2)
+
+// --- Color Palette ---
+color Gray   = #787B86
+color White  = #FFFFFF
+color Red    = #FF0000
+color Orange = #FF6A00  // Retail capitulation
+color Aqua   = #00BCD4  // Institutional/Retail Resonance
+color Black  = #000000
+color Green  = #00FF00
+
+// --- Bilingual Inputs ---
+bHighs = input(false,      title='Find Tops (寻找顶部 - 默认关闭)', inline='Features')
+pd     = input(22,         title='WVF Lookback (WVF 回看周期)')
+bbl    = input(20,         title='BB Length (布林带长度)')
+mult   = input.float(2.0,  minval=1, maxval=5, title='BB StdDev (布林带标准差)')
+lb     = input(50,         title='Percentile Lookback (分位数回看周期)')
+ph     = input(0.85,       title='High Percentile (最高分位值)')
+
+// --- Universal Data Adapter (全能数据适配器) ---
+// 1. 预请求所有可能的波动率指数
+data_dvol = request.security("DERIBIT:DVOL", timeframe.period, close, ignore_invalid_symbol=true)
+data_vix  = request.security("CBOE:VIX", timeframe.period, close, ignore_invalid_symbol=true)
+data_vxn  = request.security("CBOE:VXN", timeframe.period, close, ignore_invalid_symbol=true)
+data_gvz  = request.security("CBOE:GVZ", timeframe.period, close, ignore_invalid_symbol=true)
+
+// 2. 计算备用的历史波动率 (HV) - 针对 A 股/杂牌币
+// 逻辑：20日对数收益率标准差年化
+log_return = math.log(close / close[1])
+hv_data = ta.stdev(log_return, 20) * 100 * math.sqrt(365)
+
+// 3. 智能选择逻辑
+float dvol_source = na
+string source_name = ""
+
+if syminfo.basecurrency == "BTC"
+    dvol_source := data_dvol
+    source_name := "DVOL (Crypto)"
+else if syminfo.currency == "USD" and (syminfo.type == "stock" or syminfo.type == "index" or syminfo.type == "fund")
+    // 美股科技股用 VXN，其他用 VIX
+    bool is_tech = (syminfo.root == "NDX" or syminfo.root == "QQQ")
+    dvol_source := is_tech ? data_vxn : data_vix
+    source_name := is_tech ? "VXN (Tech)" : "VIX (US)"
+else if syminfo.root == "GC" or syminfo.basecurrency == "XAU"
+    dvol_source := data_gvz
+    source_name := "GVZ (Gold)"
+else
+    // 默认降级模式 (A股/其他)
+    dvol_source := na // 先置空，触发下方的清洗逻辑
+    source_name := "HV (History Vol)"
+
+// 4. 数据清洗：如果 API 请求失败，强制使用 HV
+dvol_source := na(dvol_source) ? hv_data : dvol_source
+// 极端情况防御：如果 HV 也没算出来，给默认值
+dvol_source := na(dvol_source) ? 50.0 : dvol_source
+
+// --- Processing ---
+dvol_sma    = ta.sma(dvol_source, 20)
+dvol_is_high = dvol_source > dvol_sma  
+
+// --- WVF Calculation ---
+wvf = bHighs ? (((ta.lowest(close, pd) - high) / (ta.lowest(close, pd))) * 100) : ((ta.highest(close, pd) - low) / ta.highest(close, pd) * 100)
+sDev      = mult * ta.stdev(wvf, bbl)
+midLine   = ta.sma(wvf, bbl)
+upperBand = midLine + sDev
+rangeHigh = bHighs ? ta.highest(wvf, lb) * ph : ta.highest(wvf, lb) * ph
+
+// --- Resonance Logic ---
+wvf_active = (not bHighs and (wvf >= upperBand or wvf >= rangeHigh)) or (bHighs and (wvf <= (midLine - sDev)))
+wvf_col    = wvf_active ? color.new(Orange, 20) : color.new(Gray, 50)
+res_signal = wvf_active and dvol_is_high
+
+// --- Visual Output ---
+plot(wvf, title='Retail Panic (Orange)', style=plot.style_columns, linewidth=4, color=wvf_col)
+bgcolor(res_signal ? color.new(Aqua, 80) : na)
+
+// --- Dashboard (Updated) ---
+var table info = table.new(position.top_right, 2, 2, bgcolor=color.new(Black, 50), border_width=1)
+if barstate.islast
+    // 显示数据源名称 (让你知道现在用的是 VIX 还是 HV)
+    table.cell(info, 0, 0, "Source:", text_color=Gray)
+    table.cell(info, 1, 0, source_name, text_color=Aqua)
+    // 显示数值
+    table.cell(info, 0, 1, "Panic Val:", text_color=Gray)
+    table.cell(info, 1, 1, str.tostring(dvol_source, "#.##"), text_color=dvol_is_high ? Red : Green)
+
+// Alert
+alertcondition(res_signal, title="Resonance Detected", message="RA: Institutional & Retail Panic Resonance confirmed.")

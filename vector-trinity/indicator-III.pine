@@ -1,0 +1,21 @@
+//@version=5
+indicator("Vector Trinity III: Flow [CVD]", shorttitle="III: Flow", overlay=false)
+
+// 1. 参数设置
+cvdLen = input.int(20, "Trend Length")
+
+// 2. 核心算法
+pos = (high == low) ? 0.5 : (close - low) / (high - low)
+buyVol = volume * pos
+sellVol = volume * (1 - pos)
+cvdDelta = buyVol - sellVol
+cvd = ta.cum(cvdDelta)
+
+// 计算资金流趋势 (用于判断背离)
+cvdTrend = ta.ema(cvd, cvdLen)
+
+// 3. 视觉呈现
+cvdColor = cvd > cvdTrend ? #00ff0d : #d40d0d
+
+plot(cvd, color=cvdColor, linewidth=2, title="Net Flow Vector")
+plot(cvdTrend, color=color.new(color.gray, 50), linewidth=1, title="Flow Trend")

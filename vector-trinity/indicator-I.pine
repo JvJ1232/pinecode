@@ -1,0 +1,77 @@
+//@version=5
+indicator("Vector Trinity I: [VWAP-DBB]", shorttitle="Trinity I: Structure", overlay=true)
+
+// ==========================================
+// 1. 参数设置 (Inputs)
+// ==========================================
+length = input.int(20, minval=1, title="Rolling Length (滚动周期)")
+src = input(close, title="Source (数据源)")
+
+// 通道宽度：1.0-2.0 是标准的加速区
+multInner = input.float(1.0, title="Inner StdDev (内轨 - 1.0)")
+multOuter = input.float(2.0, title="Outer StdDev (外轨 - 2.0)")
+
+// 挤压敏感度
+multKC = input.float(1.5, title="Squeeze Sensitivity (挤压敏感度)")
+
+// ==========================================
+// 2. 核心算法：Rolling VWAP (替代 SMA)
+// ==========================================
+// 逻辑：计算过去 N 根 K 线的成交量加权平均价
+// 公式：Sum(Price * Volume) / Sum(Volume)
+
+sumPV = math.sum(src * volume, length) // 价格 * 成交量 的总和
+sumV = math.sum(volume, length)        // 成交量 的总和
+
+// 这是真正的 Rolling VWAP 中轨
+basis = sumPV / sumV
+
+// 计算标准差 (依然使用价格波动率)
+dev = ta.stdev(src, length)
+
+// ==========================================
+// 3. 计算四条轨道 (基于 VWAP)
+// ==========================================
+upperOuter = basis + multOuter * dev
+upperInner = basis + multInner * dev
+lowerInner = basis - multInner * dev
+lowerOuter = basis - multOuter * dev
+
+// ==========================================
+// 4. 挤压监测逻辑 (VWAP Squeeze)
+// ==========================================
+// 为了逻辑统一，肯特纳通道(KC)的中轨也必须使用 VWAP
+maKC = basis 
+rangeKC = ta.tr(true)
+rangemaKC = ta.sma(rangeKC, length) // ATR 平滑依然可以用 SMA
+
+upperKC = maKC + rangemaKC * multKC
+lowerKC = maKC - rangemaKC * multKC
+
+// 挤压判断：当最外层的布林带缩进肯特纳通道时
+sqzOn = (upperOuter < upperKC) and (lowerOuter > lowerKC)
+
+// ==========================================
+// 5. 视觉呈现 (Visuals)
+// ==========================================
+
+// 颜色定义 (保持你习惯的 60/40 透明度)
+colorNormal = color.new(color.gray, 60)
+colorSqueeze = color.new(color.orange, 40)
+cloudColor = sqzOn ? colorSqueeze : colorNormal
+
+// 绘制隐形轨道
+pUO = plot(upperOuter, display=display.none)
+pUI = plot(upperInner, display=display.none)
+pLI = plot(lowerInner, display=display.none)
+pLO = plot(lowerOuter, display=display.none)
+
+// 关键：只填充"高速公路"区域 (内轨到外轨之间)
+fill(pUO, pUI, color=cloudColor, title="Upper VWAP Cloud")
+fill(pLI, pLO, color=cloudColor, title="Lower VWAP Cloud")
+
+// 绘制中轨 (紫色 VWAP 线)
+plot(basis, "Rolling VWAP Line", color=color.new(color.purple, 20), linewidth=2, style=plot.style_line)
+
+// 辅助标记：在底部显示挤压状态的小圆点 (这个在你刚才的代码里有，我把它加回来了)
+plotshape(sqzOn, style=shape.circle, location=location.bottom, color=color.orange, size=size.tiny, title="Squeeze Dot")

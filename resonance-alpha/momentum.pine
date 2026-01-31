@@ -1,0 +1,83 @@
+//@version=5
+// TITLE: Resonance Alpha: Momentum Decay (Universal)
+// OBJECTIVE: Tracks the velocity (Delta) and exhaustion levels (RSI) of institutional panic across ALL markets.
+// ADAPTER: Auto-switches between DVOL, VIX, GVZ, and HV.
+
+indicator(title='Resonance Alpha: Momentum Decay (Universal)', shorttitle='RA_Momentum Universal', overlay=false, precision=2)
+
+// --- Universal Data Adapter (全能数据适配器) ---
+// 1. 预请求所有可能的波动率指数
+data_dvol = request.security("DERIBIT:DVOL", timeframe.period, close, ignore_invalid_symbol=true)
+data_vix  = request.security("CBOE:VIX", timeframe.period, close, ignore_invalid_symbol=true)
+data_vxn  = request.security("CBOE:VXN", timeframe.period, close, ignore_invalid_symbol=true)
+data_gvz  = request.security("CBOE:GVZ", timeframe.period, close, ignore_invalid_symbol=true)
+
+// 2. 计算备用的历史波动率 (HV) - 针对 A 股/杂牌币
+// 逻辑：20日对数收益率标准差年化
+log_return = math.log(close / close[1])
+hv_data = ta.stdev(log_return, 20) * 100 * math.sqrt(365)
+
+// 3. 智能选择逻辑
+float dvol = na
+string source_name = ""
+
+if syminfo.basecurrency == "BTC"
+    dvol := data_dvol
+    source_name := "DVOL (Crypto)"
+else if syminfo.currency == "USD" and (syminfo.type == "stock" or syminfo.type == "index" or syminfo.type == "fund")
+    // 美股科技股用 VXN，其他用 VIX
+    bool is_tech = (syminfo.root == "NDX" or syminfo.root == "QQQ")
+    dvol := is_tech ? data_vxn : data_vix
+    source_name := is_tech ? "VXN (Tech)" : "VIX (US)"
+else if syminfo.root == "GC" or syminfo.basecurrency == "XAU"
+    dvol := data_gvz
+    source_name := "GVZ (Gold)"
+else
+    // 默认降级模式 (A股/其他)
+    dvol := na // 先置空，触发下方的清洗逻辑
+    source_name := "HV (History Vol)"
+
+// 4. 数据清洗：如果 API 请求失败，强制使用 HV
+dvol := na(dvol) ? hv_data : dvol
+// 极端情况防御
+dvol := na(dvol) ? 50.0 : dvol
+
+// --- 1. Delta (Rate of Change) Calculation ---
+// Delta reflects the "acceleration" of market fear
+dvol_delta = dvol - nz(dvol[1]) 
+// Fact: Increasing Delta (Red) means fear is accelerating; Decreasing/Negative Delta (Green) means fear is decelerating
+delta_color = dvol_delta > 0 ? color.new(color.red, 30) : color.new(color.green, 30)
+
+// --- 2. RSI (Overbought/Oversold) Calculation ---
+// Measures the psychological limits of institutional fear
+dvol_rsi_len = input.int(14, title="RSI Length (RSI 周期)")
+dvol_rsi     = ta.rsi(dvol, dvol_rsi_len)
+
+// --- Plotting ---
+// Plotting Delta as a histogram to visualize momentum
+plot(dvol_delta, title="Panic Velocity (Delta)", style=plot.style_columns, color=delta_color)
+hline(0, "Zero Line", color=color.gray, linestyle=hline.style_dashed)
+
+// Plotting RSI (Scaled down by 10 to fit the Delta histogram scale)
+plot(dvol_rsi / 10, title="Panic RSI (Scaled x0.1)", color=color.yellow, linewidth=2)
+// Fact: RSI > 70 indicates extreme institutional fear
+hline(7, "RSI 70 Warning (警戒线)", color=color.red)
+hline(3, "RSI 30 Greed (贪婪线)", color=color.green)
+
+// --- Logical Highlighting (Momentum Decay) ---
+// Condition: Highlight when Panic acceleration peaks and begins to fall while RSI is high
+dvol_peak = ta.falling(dvol_delta, 1) and dvol_rsi > 60
+bgcolor(dvol_peak ? color.new(color.orange, 85) : na)
+
+// --- Real-time Dashboard (Top Right) ---
+var table info = table.new(position.top_right, 2, 2, bgcolor=color.new(color.black, 50), border_width=1)
+if barstate.islast
+    // 显示数据源
+    table.cell(info, 0, 0, "Source:", text_color=color.gray)
+    table.cell(info, 1, 0, source_name, text_color=color.aqua)
+    // 显示 RSI 数值
+    table.cell(info, 0, 1, "Panic RSI:", text_color=color.gray)
+    table.cell(info, 1, 1, str.tostring(dvol_rsi, "#.##"), text_color=dvol_rsi > 70 ? color.red : color.white)
+
+// --- Alert Settings ---
+alertcondition(dvol_peak, title="Momentum Decaying", message="RA: Panic momentum is slowing down (Delta dropping). Potential bottom.")
